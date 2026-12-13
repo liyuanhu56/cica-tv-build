@@ -2,7 +2,7 @@ name: cica apk
 on:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -54,3 +54,9 @@ jobs:
           path: |
             android/app/build/outputs/apk/release/*.apk
             android/app/build/outputs/logs/*
+      - name: publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v3.1.0-patched --title "CicaTavern 3.1.0 + same-origin" --notes "3.1.0 with the per-card same-origin switch (卡片界面权限 → 和它自己嵌套的框架同源). Debug-signed: uninstall the official build first." android/app/build/outputs/apk/release/*.apk --repo "${{ github.repository }}" || gh release upload v3.1.0-patched android/app/build/outputs/apk/release/*.apk --repo "${{ github.repository }}" --clobber
