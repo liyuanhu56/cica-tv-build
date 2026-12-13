@@ -1,0 +1,51 @@
+name: cica apk
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Shikasar7/CicaTavern
+          ref: v3.1.0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: apply patch
+        run: |
+          curl -sSL -o /tmp/sameorigin.patch https://raw.githubusercontent.com/liyuanhu56/cica-tv-build/main/sameorigin.patch
+          git apply --verbose /tmp/sameorigin.patch
+      - name: nodejs-mobile
+        run: |
+          mkdir -p android/vendor
+          curl -sSL -o /tmp/nm.zip https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
+          unzip -q /tmp/nm.zip -d android/vendor/nodejs-mobile
+          ls -l android/vendor/nodejs-mobile/bin/arm64-v8a/libnode.so
+      - name: deps
+        run: npm ci
+      - name: sdk packages
+        run: |
+          command -v sdkmanager || ls "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.1" "ndk;28.1.13356709" "cmake;3.22.1"
+      - name: build
+        run: |
+          cd android
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cica-tv-apk
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/logs/*
