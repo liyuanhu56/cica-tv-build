@@ -32,10 +32,15 @@ jobs:
       - name: deps
         run: npm ci
       - name: sdk packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
         run: |
-          command -v sdkmanager || ls "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.1" "ndk;28.1.13356709" "cmake;3.22.1"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          ls -l "$SM"
+          yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SM" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.1" "ndk;28.1.13356709" "cmake;3.22.1"
+          echo "SDK_ROOT=$SDK" >> "$GITHUB_ENV"
       - name: build
         run: |
           cd android
