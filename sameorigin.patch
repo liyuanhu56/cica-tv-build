@@ -1,0 +1,156 @@
+diff --git a/web/app.js b/web/app.js
+index 99769c0..b461027 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1,5 +1,5 @@
+ // Agent Tavern web UI. Plain DOM, no build step.
+-import { chatText, markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks } from '/render.js'
++import { chatText, markdownHtml, pictureHtml, regexTrust, takePictures, blockShown, displayOf, fillFrameSlots, frameSlot, frameText, htmlFrame, listenForFrameHeights, perf, perfHeaders, perfReport, slotText, readableText, nameMacros, segments, streamingText, useBlockWords, usesStatusPlaceholder, withoutOwnStatus, useGameMarks, setFrameSameOrigin } from '/render.js'
+ import { choiceList, statusBar, timeBox } from '/status.js'
+ import { BASIC_ID, DIRECT_CARD, VN_ID, builtinKey, builtinOptions, choiceLetter, choicesByName, choicesOf, isBuiltinPreset, otherChoices, quietMentions, timeBoxOf } from '/shared/basic.js'
+ import { autoStatusSpec, withNewcomers } from '/shared/status.js'
+@@ -6236,7 +6236,7 @@ const scriptPermissions = {
+     const kept = keptAnswers(owner)
+     if (!kept) return framePermissions.of(owner)
+     const { entry } = kept
+-    return { send: entry.send, generate: entry.generate, relay: { ...entry.relay }, local: { ...entry.local } }
++    return { send: entry.send, generate: entry.generate, origin: entry.origin, relay: { ...entry.relay }, local: { ...entry.local } }
+   },
+ }
+ 
+@@ -9447,6 +9447,14 @@ const drawChoice = initDrawChoice({ api, el, guard, openSettings: section => med
+ // 卡片界面权限 (角色卡菜单): what a card's interface may do without a click, as answered when it asked.
+ const cardPermissions = initCardPermissions({ el, permissions: scriptPermissions, onRelayChange: cardId => broadcastRelay(scriptPermissions.allowedOrigins(cardId), cardId) })
+ 
++// 卡片界面权限 → 同源: a frame drawn for that card (and the ones it makes) shares this page's origin instead of one of
++// its own — some cards read an object their own nested frame defines. Off unless the player answered allow for that
++// card; render.js htmlFrame asks this once per frame.
++setFrameSameOrigin(({ cardId, owner }) => {
++  const id = owner || cardId
++  return Boolean(id) && scriptPermissions.decision(id, 'origin') === 'allow'
++})
++
+ // Filled in once the visual novel is set up (below); the media code may call it before.
+ const vnHooks = { picturesChanged: () => {} }
+ const mediaUi = initMedia({
+diff --git a/web/card-permissions.js b/web/card-permissions.js
+index 595a266..91d0e84 100644
+--- a/web/card-permissions.js
++++ b/web/card-permissions.js
+@@ -61,6 +61,8 @@ export function initCardPermissions({ el, permissions, onRelayChange }) {
+             : t`卡片界面（回复里卡片自带的网页界面）第一次要做这些事时会问你一次，之后照你的选择来，不再询问。选「用到时再问」，下次用到时重新问。` }),
+           row(t`自己发送输入框里的内容`, card.preset ? t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。在脚本的窗口里点它的按钮发送算你自己发的，不用问。` : t`你没有点它、它自己发出去的时候；每发一次按一轮对话计费。在卡片界面里点它的按钮发送算你自己发的，不用问。`, choice(kept.send, t`自己发送输入框里的内容`, pick('send'))),
+           row(t`自己调用模型`, card.preset ? t`每次按一次对话计费，内容不进对话。在服务器上运行的脚本也照这一项来，它们没法当场问你，没允许时会提示。` : t`比如生成角色信息；每次按一次对话计费，内容不进对话。`, choice(kept.generate, t`自己调用模型`, pick('generate'))),
++          // 同源: a card reading what its own nested frame defines (a terminal's DTCard). Off unless the player says so.
++          card.preset ? null : row(t`和它自己嵌套的框架同源`, t`有些卡片的界面在自己嵌的框架里定义对象、外层再去读，来源不同时浏览器会拦掉（报错里有 DTCard 这类名字）。允许后它的界面和这个页面同一个来源，能读到那些对象；代价是卡片的代码也能碰到这个页面的数据，只给信得过的卡开，改完要重新打开这个对话。`, choice(kept.origin, t`和它自己嵌套的框架同源`, pick('origin'))),
+           // 专门复核 W2: a card from the workshop changing the preset its chat uses (it can change no other).
+           card.preset ? null : row(t`改这个对话用的预设`, t`只对从工坊装的卡起作用：它只能改对话正在用的那个预设。「用到时再问」是每次都问；你自己导入的卡不问。`, choice(kept.preset, t`改这个对话用的预设`, pick('preset'))),
+           el('h3', { text: t`经 CicaTavern 连接的地址` }),
+diff --git a/web/i18n/en.js b/web/i18n/en.js
+index 8d9dbfa..70ba0aa 100644
+--- a/web/i18n/en.js
++++ b/web/i18n/en.js
+@@ -1065,6 +1065,8 @@ export default {
+   "你没有点它、它自己发出去的时候；每发一次按一轮对话计费。在卡片界面里点它的按钮发送算你自己发的，不用问。": "When it sends without you clicking it; each send is billed as a turn. Clicking one of its buttons to send counts as you sending, so that's never asked.",
+   "自己调用模型": "Call the model by itself",
+   "比如生成角色信息；每次按一次对话计费，内容不进对话。": "For example to write a character sheet; each call is billed like a turn, and nothing goes into the chat.",
++  "和它自己嵌套的框架同源": "Same origin as the frames it nests",
++  "有些卡片的界面在自己嵌的框架里定义对象、外层再去读，来源不同时浏览器会拦掉（报错里有 DTCard 这类名字）。允许后它的界面和这个页面同一个来源，能读到那些对象；代价是卡片的代码也能碰到这个页面的数据，只给信得过的卡开，改完要重新打开这个对话。": "Some cards' interfaces define an object in a frame they nest, then read it from the page around it; an opaque origin makes the browser block that (the error names something like DTCard). Allowed, that interface shares this page's origin and can read those objects — and the card's code can also reach this page's data, so allow it only for cards you trust. Reopen the chat after changing it.",
+   "经 CicaTavern 连接的地址": "Addresses reached through CicaTavern",
+   "卡片界面自己的网络请求，浏览器直接连不上时改由 CicaTavern 替它连接，它发出的内容会经过 CicaTavern。": "The card UI's own network calls: when the browser can't make one directly, CicaTavern makes it instead, and what it sends passes through CicaTavern.",
+   "卡片界面正在调用模型，点这条提示可以停止": "The card's UI is calling the model; tap this notice to stop it",
+diff --git a/web/i18n/zh-hant.js b/web/i18n/zh-hant.js
+index cf30d64..8099fb4 100644
+--- a/web/i18n/zh-hant.js
++++ b/web/i18n/zh-hant.js
+@@ -3058,6 +3058,7 @@ export default {
+   "和创作向导聊一聊，把一个模糊的想法慢慢聊成一张完整的角色卡": "和創作嚮導聊一聊，把一個模糊的想法慢慢聊成一張完整的角色卡",
+   "和同伴并肩打赢 {0} 场": "和同伴並肩打贏 {0} 場",
+   "和它的图": "和它的圖",
++  "和它自己嵌套的框架同源": "和它自己巢狀的框架同源",
+   "和工坊里审核过的 {0} 版相同": "和工坊裡審核過的 {0} 版相同",
+   "和工坊里审核过的「{0}」{1} 版相同": "和工坊裡審核過的「{0}」{1} 版相同",
+   "和已装的「{0}」不能同时用。装上后两个都在，由你决定停用哪个；应用不会替你停用。": "和已裝的「{0}」不能同時用。裝上後兩個都在，由你決定停用哪個；應用不會替你停用。",
+@@ -5468,6 +5469,7 @@ export default {
+   "有一条更新格式写错了，读不出来": "有一條更新格式寫錯了，讀不出來",
+   "有一条更新格式写错了，读不出来：{0}": "有一條更新格式寫錯了，讀不出來：{0}",
+   "有了别的衣服，画图时这一套的 tag 由程序原样拼进去，每张都一样；剧情里换了衣服，图跟着换，也可以在对话里自己换。一套都没有就照旧由模型写。": "有了別的衣服，畫圖時這一套的 tag 由程式原樣拼進去，每張都一樣；劇情裡換了衣服，圖跟著換，也可以在對話裡自己換。一套都沒有就照舊由模型寫。",
++  "有些卡片的界面在自己嵌的框架里定义对象、外层再去读，来源不同时浏览器会拦掉（报错里有 DTCard 这类名字）。允许后它的界面和这个页面同一个来源，能读到那些对象；代价是卡片的代码也能碰到这个页面的数据，只给信得过的卡开，改完要重新打开这个对话。": "有些卡片的介面在自己嵌的框架裡定義物件、外層再去讀，來源不同時瀏覽器會攔掉（報錯裡有 DTCard 這類名字）。允許後它的介面和這個頁面同一個來源，能讀到那些物件；代價是卡片的程式碼也能碰到這個頁面的資料，只給信得過的卡開，改完要重新開啟這個對話。",
+   "有些手机切到后台或锁屏后，会停掉应用或断网，回复就写到一半断了，或者提示连接失败。按下面设置一次就好。": "有些手機切到後台或鎖定螢幕後，會停掉應用或斷網，回覆就寫到一半斷了，或者提示連線失敗。按下面設定一次就好。",
+   "有人懂我": "有人懂我",
+   "有从网上加载代码的脚本：官方的工坊不收。把代码放进卡里，或者投到第三方源。": "有從網上載入程式碼的腳本：官方的工坊不收。把程式碼放進卡裡，或者投到第三方源。",
+diff --git a/web/render.js b/web/render.js
+index c1fa44e..52f2dbf 100644
+--- a/web/render.js
++++ b/web/render.js
+@@ -837,6 +837,16 @@ function frameDocument(body, id, context, key = '') {
+ // The frames drawn, by id, for their height reports (a long chat's frames each report a few times as they load).
+ const framesById = new Map()
+ 
++// 同源 (卡片界面权限 → 同源): a card whose interface the player let run with this page's origin. Nothing else gets it:
++// a frame with it can read what its own nested frames define (a terminal's DTCard), which an opaque origin blocks.
++// Set from web/app.js, which keeps the answer (shared/frame-permissions.js).
++let frameSameOrigin = () => false
++
++/** @param ask - ({ cardId, owner }) => whether that card's interface may run with this page's origin. */
++export function setFrameSameOrigin(ask) {
++  frameSameOrigin = typeof ask === 'function' ? ask : () => false
++}
++
+ export function htmlFrame(body, context = null) {
+   // A frame nobody owns (no card, no owner: a message not in the chat yet, anything made without saying whose) runs with
+   // its scripts off and reaches no address (第十一次复核 Z1): what it could do would be nobody's, held to nothing.
+@@ -873,7 +883,10 @@ export function htmlFrame(body, context = null) {
+   // features (a refresh, a prerender); it is read and measured from here instead (allow-same-origin: with no script in
+   // it, that lets this page in, not it out). Links open in a window of their own as before.
+   const off = Boolean(context?.scriptsOff && framePolicy(context, 'x'))
+-  frame.setAttribute('sandbox', off ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' : 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox')
++  // 同源: only a frame that runs scripts, and only for a card the player allowed it. A frame with its scripts off has it
++  // already, to be measured from here.
++  const sameOrigin = !off && frameSameOrigin(context) === true
++  frame.setAttribute('sandbox', off ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox' : `allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox${sameOrigin ? ' allow-same-origin' : ''}`)
+   frame.setAttribute('referrerpolicy', 'no-referrer')
+   frame.setAttribute('loading', 'lazy')
+   frame.style.height = `${heights.get(frame.dataset.key) ?? 80}px`
+diff --git a/web/shared/frame-permissions.js b/web/shared/frame-permissions.js
+index 04053e6..6c446f8 100644
+--- a/web/shared/frame-permissions.js
++++ b/web/shared/frame-permissions.js
+@@ -4,7 +4,9 @@
+ // and reach an address through the app ('relay', per address; 'local' once more
+ // for one on this computer or the local network). A no is kept as a yes is, so a
+ // card cannot ask again and again; both are changed in the card's menu
+-// (web/card-permissions.js).
++// (web/card-permissions.js). `origin`: whether the card's interface runs with
++// this page's origin instead of one of its own — some cards read an object their
++// own nested frame defines (a terminal's `DTCard`), which an opaque origin blocks.
+ 
+ export const PERMISSIONS_KEY = 'agent-tavern:frame-permissions'
+ // Before: the cards allowed to call the model, and per card the addresses allowed (a no lasted until a reload).
+@@ -21,7 +23,7 @@ export function cleanEntry(entry) {
+   if (!isObject(entry)) return {}
+   const kept = {}
+   // preset: a card from the workshop changing the chat's preset (专门复核 W2): '' asks each time, allow is 「这张卡以后都允许」.
+-  for (const kind of ['send', 'generate', 'preset']) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
++  for (const kind of ['send', 'generate', 'preset', 'origin']) if (DECISIONS.has(entry[kind])) kept[kind] = entry[kind]
+   for (const kind of PER_ADDRESS) {
+     if (!isObject(entry[kind])) continue
+     const origins = Object.fromEntries(Object.entries(entry[kind]).filter(([origin, decision]) => origin.length <= 300 && DECISIONS.has(decision)).slice(0, 200))
+@@ -58,7 +60,7 @@ export function decideEntry(entry, kind, decision, origin) {
+       next.local = { ...next.local }
+       delete next.local[origin]
+     }
+-  } else if (kind === 'send' || kind === 'generate' || kind === 'preset') {
++  } else if (kind === 'send' || kind === 'generate' || kind === 'preset' || kind === 'origin') {
+     if (value) next[kind] = value
+     else delete next[kind]
+   }
+@@ -160,7 +162,7 @@ export function createFramePermissions(storage) {
+     /** Everything kept for a card, for the panel: { send, generate, relay, local }. */
+     of(cardId) {
+       const entry = load()[cardId] ?? {}
+-      return { send: entry.send, generate: entry.generate, preset: entry.preset, relay: { ...entry.relay }, local: { ...entry.local } }
++      return { send: entry.send, generate: entry.generate, preset: entry.preset, origin: entry.origin, relay: { ...entry.relay }, local: { ...entry.local } }
+     },
+   }
+ }
